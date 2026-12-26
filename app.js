@@ -1,4 +1,4 @@
-let sbClient = null;
+let sbConfig = null;
 const uiErrors = [];
 let latestHealthLogs = [];
 
@@ -21,18 +21,29 @@ function setGlobalStatus(type, text) {
   el.textContent = text;
 }
 
-function ensureSupabaseLoaded() {
-  return new Promise((resolve, reject) => {
-    if (window.supabase && window.supabase.createClient) {
-      resolve();
-      return;
-    }
-    const s = document.createElement("script");
-    s.src = "https://" + "cdn.jsdelivr.net" + "/npm/@supabase/supabase-js@2";
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error("Supabaseライブラリのダウンロードに失敗しました（通信環境を確認してください）"));
-    document.head.appendChild(s);
+async function sbRequest(table, method = "GET", query = "", body = null) {
+  if (!sbConfig) throw new Error("Supabase設定が未保存です");
+  const baseUrl = sbConfig.url.replace(/\/+$/, "");
+  const endpoint = `${baseUrl}/rest/v1/${table}${query ? "?" + query : ""}`;
+  const headers = {
+    "apikey": sbConfig.key,
+    "Authorization": `Bearer ${sbConfig.key}`,
+    "Content-Type": "application/json",
+    "Prefer": "return=representation"
+  };
+  const res = await fetch(endpoint, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : null
   });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+  if (!res.ok) {
+    const errMsg = (data && data.message) ? data.message : `HTTP ${res.status}: ${text}`;
+    throw new Error(errMsg);
+  }
+  return data;
 }
 
 function loadConfig() {
@@ -60,20 +71,14 @@ function clearConfig() {
   localStorage.removeItem("sb_key");
   document.getElementById("cfg-url").value = "";
   document.getElementById("cfg-key").value = "";
-  sbClient = null;
+  sbConfig = null;
   setGlobalStatus("warn", "設定クリア済");
 }
 
 async function initSupabase(url, key) {
-  try {
-    setGlobalStatus("warn", "接続中...");
-    await ensureSupabaseLoaded();
-    sbClient = window.supabase.createClient(url, key);
-    await refreshAll();
-  } catch (e) {
-    recordUiAnomaly("INIT_ERR", "接続初期化エラー: " + e.message);
-    setGlobalStatus("err", "接続エラー");
-  }
+  sbConfig = { url, key };
+  setGlobalStatus("warn", "接続テスト中...");
+  await refreshAll();
 }
 
 function escapeHtml(str) {
@@ -94,10 +99,10 @@ function renderHealthBanner() {
     setGlobalStatus("warn", `警告あり (${warn.length}件)`);
     banner.className = "alert-box alert-warn";
     banner.innerHTML = "<strong>【軽微な警告あり】</strong> システムは稼働中ですが注意ログがあります。";
-  } else if (sbClient) {
+  } else if (sbConfig) {
     setGlobalStatus("ok", "全システム正常稼働");
     banner.className = "alert-box";
-    banner.innerHTML = "異常は検知されていません。正常に同期しています。";
+    banner.innerHTML = "異常は検知されていません。Supabaseと正常に同期しています。";
   }
 
   const rows = [];
@@ -113,30 +118,32 @@ function renderHealthBanner() {
 }
 
 async function resolveHealth(id) {
-  if (!sbClient) return;
-  await sbClient.from("system_health").update({ resolved: true }).eq("id", id);
-  refreshAll();
+  if (!sbConfig) return;
+  try {
+    await sbRequest("system_health", "PATCH", `id=eq.${encodeURIComponent(id)}`, { resolved: true });
+    refreshAll();
+  } catch (err) {
+    recordUiAnomaly("RESOLVE_ERR", err.message);
+  }
 }
 
 async function refreshAll() {
-  if (!sbClient) return;
+  if (!sbConfig) return;
   try {
-    const [hRes, tRes, mRes] = await Promise.all([
-      sbClient.from("system_health").select("*").order("created_at", { ascending: false }).limit(10),
-      sbClient.from("research_tasks").select("*").order("created_at", { ascending: false }).limit(15),
-      sbClient.from("research_memory").select("*").order("created_at", { ascending: false }).limit(10)
+    const [hData, tData, mData] = await Promise.all([
+      sbRequest("system_health", "GET", "select=*&order=created_at.desc&limit=10"),
+      sbRequest("research_tasks", "GET", "select=*&order=created_at.desc&limit=15"),
+      sbRequest("research_memory", "GET", "select=*&order=created_at.desc&limit=10")
     ]);
-    if (hRes.error) throw hRes.error;
-    if (tRes.error) throw tRes.error;
-    if (mRes.error) throw mRes.error;
 
-    latestHealthLogs = hRes.data || [];
+    latestHealthLogs = Array.isArray(hData) ? hData : [];
     renderHealthBanner();
-    renderApprovals(tRes.data || []);
-    renderMemoryAndTasks(mRes.data || [], tRes.data || []);
+    renderApprovals(Array.isArray(tData) ? tData : []);
+    renderMemoryAndTasks(Array.isArray(mData) ? mData : [], Array.isArray(tData) ? tData : []);
     document.getElementById("last-sync").textContent = "同期: " + new Date().toLocaleTimeString();
   } catch (err) {
-    recordUiAnomaly("DB_ERR", "データ取得エラー（SQL未実行またはURL/Key誤り）: " + (err.message || JSON.stringify(err)));
+    setGlobalStatus("err", "DB接続エラー");
+    recordUiAnomaly("DB_ERR", "Supabase通信エラー: " + err.message);
   }
 }
 
@@ -151,10 +158,13 @@ function renderApprovals(tasks) {
 }
 
 async function decideTask(id, status) {
-  if (!sbClient) return;
-  const { error } = await sbClient.from("research_tasks").update({ status, updated_at: new Date().toISOString() }).eq("id", id);
-  if (error) recordUiAnomaly("UPDATE_ERR", error.message);
-  else refreshAll();
+  if (!sbConfig) return;
+  try {
+    await sbRequest("research_tasks", "PATCH", `id=eq.${encodeURIComponent(id)}`, { status, updated_at: new Date().toISOString() });
+    refreshAll();
+  } catch (err) {
+    recordUiAnomaly("UPDATE_ERR", err.message);
+  }
 }
 
 function renderMemoryAndTasks(memories, tasks) {
@@ -167,17 +177,21 @@ function renderMemoryAndTasks(memories, tasks) {
   memories.slice(0, 6).forEach(m => {
     blocks.push(`<div class="item"><div class="item-meta"><span>[記憶] ${escapeHtml(m.memory_type)}</span><span>${new Date(m.created_at).toLocaleString()}</span></div><strong>${escapeHtml(m.title)}</strong><pre>${escapeHtml(m.content)}</pre></div>`);
   });
-  el.innerHTML = blocks.length ? blocks.join("") : `<div class="small-note">データがありません。GitHub Actionsを実行すると表示されます。</div>`;
+  el.innerHTML = blocks.length ? blocks.join("") : `<div class="small-note">まだ研究データがありません。新規タスクを追加するか、GitHub Actionsを実行すると表示されます。</div>`;
 }
 
 async function addTask() {
-  if (!sbClient) { recordUiAnomaly("NO_DB", "先にSupabase設定を保存してください。"); return; }
+  if (!sbConfig) { recordUiAnomaly("NO_DB", "先にSupabase設定を保存してください。"); return; }
   const title = document.getElementById("new-task-title").value.trim();
   const category = document.getElementById("new-task-cat").value;
   if (!title) return;
-  const { error } = await sbClient.from("research_tasks").insert({ title, category, status: "pending", priority: 6, verified: false });
-  if (error) recordUiAnomaly("INSERT_ERR", error.message);
-  else { document.getElementById("new-task-title").value = ""; refreshAll(); }
+  try {
+    await sbRequest("research_tasks", "POST", "", { title, category, status: "pending", priority: 6, verified: false });
+    document.getElementById("new-task-title").value = "";
+    refreshAll();
+  } catch (err) {
+    recordUiAnomaly("INSERT_ERR", err.message);
+  }
 }
 
 function copyDiagnosticReport() {
