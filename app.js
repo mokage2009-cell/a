@@ -21,6 +21,20 @@ function setGlobalStatus(type, text) {
   el.textContent = text;
 }
 
+function ensureSupabaseLoaded() {
+  return new Promise((resolve, reject) => {
+    if (window.supabase && window.supabase.createClient) {
+      resolve();
+      return;
+    }
+    const s = document.createElement("script");
+    s.src = "https://" + "cdn.jsdelivr.net" + "/npm/@supabase/supabase-js@2";
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Supabaseライブラリのダウンロードに失敗しました（通信環境を確認してください）"));
+    document.head.appendChild(s);
+  });
+}
+
 function loadConfig() {
   const url = localStorage.getItem("sb_url") || "";
   const key = localStorage.getItem("sb_key") || "";
@@ -50,10 +64,12 @@ function clearConfig() {
   setGlobalStatus("warn", "設定クリア済");
 }
 
-function initSupabase(url, key) {
+async function initSupabase(url, key) {
   try {
+    setGlobalStatus("warn", "接続中...");
+    await ensureSupabaseLoaded();
     sbClient = window.supabase.createClient(url, key);
-    refreshAll();
+    await refreshAll();
   } catch (e) {
     recordUiAnomaly("INIT_ERR", "接続初期化エラー: " + e.message);
     setGlobalStatus("err", "接続エラー");
