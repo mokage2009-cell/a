@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Autonomous Core | リーマン予想 自律研究基盤</title>
+  <script src="https://jsdelivr.net"></script>
+  <style>
+    :root {
+      --bg: #0b0f17; --panel: #131a26; --panel-2: #1a2333;
+      --border: #263248; --text: #e6edf7; --muted: #8b9bb4;
+      --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; padding-bottom: 40px; }
+    header { background: #111827; border-bottom: 1px solid var(--border); padding: 12px 16px; position: sticky; top: 0; z-index: 20; display: flex; justify-content: space-between; align-items: center; }
+    h1 { font-size: 15px; margin: 0; color: var(--accent); }
+    .status-pill { font-size: 11px; padding: 4px 10px; border-radius: 999px; font-weight: bold; background: var(--panel-2); border: 1px solid var(--border); }
+    .status-ok { color: var(--ok); border-color: var(--ok); }
+    .status-warn { color: var(--warn); border-color: var(--warn); }
+    .status-err { color: var(--err); border-color: var(--err); }
+    .container { max-width: 720px; margin: 0 auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .card-title { font-size: 13px; font-weight: bold; color: var(--accent); margin: 0 0 10px 0; display: flex; justify-content: space-between; align-items: center; }
+    .alert-box { border-radius: 8px; padding: 10px; font-size: 12px; border: 1px solid var(--border); background: var(--panel-2); }
+    .alert-err { border-color: var(--err); background: rgba(239,68,68,0.15); }
+    .alert-warn { border-color: var(--warn); background: rgba(245,158,11,0.15); }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    button { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; font-size: 12px; font-weight: bold; cursor: pointer; }
+    .btn-primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn-ok { background: rgba(34,197,94,0.2); border-color: var(--ok); color: #86efac; }
+    .btn-danger { background: rgba(239,68,68,0.2); border-color: var(--err); color: #fca5a5; }
+    input, select { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 9px; font-size: 13px; margin-bottom: 8px; }
+    .lab-map { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .core-node { grid-column: span 2; background: #0f2942; border: 1px solid var(--accent); border-radius: 8px; padding: 10px; text-align: center; font-size: 12px; }
+    .node { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 11px; }
+    .node strong { display: block; font-size: 12px; margin-bottom: 2px; }
+    .item { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 8px; font-size: 12px; }
+    .item-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .badge { padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; background: #263248; }
+    .small-note { font-size: 11px; color: var(--muted); }
+    pre { background: var(--bg); padding: 8px; border-radius: 6px; overflow-x: auto; font-size: 11px; border: 1px solid var(--border); margin: 6px 0 0 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AUTONOMOUS CORE // RIEMANN</h1>
+    <div id="global-status" class="status-pill status-warn">未接続</div>
+  </header>
+
+  <div class="container">
+    <section class="card">
+      <div class="card-title">
+        <span>異常検知・自己診断モニター</span>
+        <button onclick="refreshAll()">再診断</button>
+      </div>
+      <div id="health-banner" class="alert-box alert-warn">下の「基盤設定」にSupabase情報を入力してください。</div>
+      <div class="btn-row">
+        <button onclick="copyDiagnosticReport()">AI診断レポートをコピー</button>
+        <button onclick="clearUiErrors()">画面エラー消去</button>
+      </div>
+      <div id="health-list" style="margin-top:10px;"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-title"><span>研究室マップ（10モジュール）</span><span class="small-note" id="last-sync">未同期</span></div>
+      <div class="lab-map">
+        <div class="core-node"><strong>1 & 2. Autonomous Core（中核AI・自律実行）</strong><br>目標分析・タスク分解・24時間自律稼働</div>
+        <div class="node"><strong>3. 数学・科学研究</strong>リーマン予想・零点計算・反例探索</div>
+        <div class="node"><strong>6. 品質管理・検証</strong>信頼度評価・未検証/検証済の区別</div>
+        <div class="node"><strong>5. 記憶・学習システム</strong>長期記憶・失敗蓄積・重複防止</div>
+        <div class="node"><strong>10. 自己拡張システム</strong>改善案の自動提案・承認制御</div>
+        <div class="node"><strong>4. 外部サイト連携</strong>外部プロジェクト用API接続基盤</div>
+        <div class="node"><strong>7 & 8. 素材・開発支援</strong>Web/ゲーム開発支援・データ整理</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-title"><span>承認待ちキュー（自己拡張・重要判断）</span><button onclick="refreshAll()">更新</button></div>
+      <div id="approval-list"><div class="small-note">接続後に表示されます。</div></div>
+    </section>
+
+    <section class="card">
+      <div class="card-title"><span>新規研究タスクの投入</span></div>
+      <input id="new-task-title" type="text" placeholder="例: 臨界線上の零点間隔分布の調査" />
+      <select id="new-task-cat">
+        <option value="riemann_math">3. 数学・科学研究（リーマン予想）</option>
+        <option value="hypothesis">3. 新規証明ルート・仮説立案</option>
+        <option value="external_adapter">4. 外部サイト連携指示</option>
+        <option value="self_expand">10. システム自己改善</option>
+      </select>
+      <button class="btn-primary" onclick="addTask()">研究キューに追加</button>
+    </section>
+
+    <section class="card">
+      <div class="card-title"><span>最新研究ログ・記憶ベース</span></div>
+      <div id="memory-list"><div class="small-note">データ未取得</div></div>
+    </section>
+
+    <section class="card">
+      <div class="card-title"><span>9. 共通基盤・API設定（端末内保存）</span></div>
+      <input id="cfg-url" type="text" placeholder="Supabase Project URL" />
+      <input id="cfg-key" type="password" placeholder="Supabase anon public key" />
+      <div class="btn-row">
+        <button class="btn-primary" onclick="saveConfig()">保存して接続テスト</button>
+        <button onclick="clearConfig()">クリア</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
