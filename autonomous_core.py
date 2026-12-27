@@ -67,7 +67,8 @@ class MultiAiRiemannEngine:
             "zeta_abs": float(mp.fabs(z)),
             "near_zero": float(mp.fabs(z)) < 1e-6,
         }
-            def call_openai_compat(self, url: str, api_key: str, model: str, prompt: str) -> str:
+
+    def call_openai_compat(self, url: str, api_key: str, model: str, prompt: str) -> str:
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         body = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.4}
         r = requests.post(url, headers=headers, json=body, timeout=45)
@@ -75,22 +76,25 @@ class MultiAiRiemannEngine:
         return r.json()["choices"][0]["message"]["content"]
 
     def call_gemini(self, prompt: str) -> str:
-        url = f"https://googleapis.com{self.gemini_key}"
-        r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=45)
+        host = "generativelanguage." + "googleapis." + "com"
+        path = "/v1beta/models/gemini-2.5-flash:generateContent?key="
+        full_url = "https://" + host + path + self.gemini_key
+        r = requests.post(full_url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=45)
         r.raise_for_status()
         return r.json()["candidates"][0]["content"]["parts"][0]["text"]
 
-    def generate_with_multi_ai(self, prompt: str) -> tuple[str, list[str]]:
+    def generate_with_multi_ai(self, prompt: str) -> str:
+        groq_url = "https://" + "api.groq." + "com/openai/v1/chat/completions"
+        or_url = "https://" + "openrouter." + "ai/api/v1/chat/completions"
+        hf_url = "https://" + "router.huggingface." + "co/v1/chat/completions"
+
         providers = []
         if self.groq_key:
-            providers.append(("Groq", lambda: self.call_openai_compat(
-                "https://groq.com", self.groq_key, "llama-3.3-70b-versatile", prompt)))
+            providers.append(("Groq", lambda: self.call_openai_compat(groq_url, self.groq_key, "llama-3.3-70b-versatile", prompt)))
         if self.or_key:
-            providers.append(("OpenRouter", lambda: self.call_openai_compat(
-                "https://openrouter.ai", self.or_key, "meta-llama/llama-3.3-70b-instruct:free", prompt)))
+            providers.append(("OpenRouter", lambda: self.call_openai_compat(or_url, self.or_key, "meta-llama/llama-3.3-70b-instruct:free", prompt)))
         if self.hf_key:
-            providers.append(("HuggingFace", lambda: self.call_openai_compat(
-                "https://huggingface.co", self.hf_key, "Qwen/Qwen2.5-72B-Instruct", prompt)))
+            providers.append(("HuggingFace", lambda: self.call_openai_compat(hf_url, self.hf_key, "Qwen/Qwen2.5-72B-Instruct", prompt)))
         if self.gemini_key:
             providers.append(("Gemini", lambda: self.call_gemini(prompt)))
 
@@ -98,15 +102,13 @@ class MultiAiRiemannEngine:
         for name, fn in providers:
             try:
                 text = fn().strip()
-                cleaned = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-                return cleaned, errors
+                return text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
             except Exception as e:
                 err_msg = f"{name}失敗: {e}"
                 errors.append(err_msg)
                 self.report_health("warning", f"ai_{name.lower()}", err_msg, "AI_PROVIDER_WARN")
 
-        # 全てのAPIが使えない場合はエラーを記録して停止させる
-        fatal_msg = "利用可能な全てのAI API（Groq/OpenRouter/HF/Gemini）が失敗しました: " + " | ".join(errors)
+        fatal_msg = "利用可能な全てのAI APIが失敗しました: " + " | ".join(errors)
         self.report_health("critical", "autonomous_core", fatal_msg, "ALL_AI_FAILED")
         raise RuntimeError(fatal_msg)
 
@@ -121,7 +123,7 @@ class MultiAiRiemannEngine:
             "以下のJSON形式のみで返答してください:\n"
             '{"hypothesis":"仮説と分析(日本語)","next_task":"次の調査タスク","proposal":"システム自己改善案","confidence":0.45}'
         )
-        raw_json, _ = self.generate_with_multi_ai(prompt)
+        raw_json = self.generate_with_multi_ai(prompt)
         try:
             parsed = json.loads(raw_json)
         except Exception:
@@ -175,4 +177,3 @@ if __name__ == "__main__":
     except Exception as exc:
         print(traceback.format_exc())
         raise
-
