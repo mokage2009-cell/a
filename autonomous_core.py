@@ -72,7 +72,8 @@ class MultiAiRiemannEngine:
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         body = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.4}
         r = requests.post(url, headers=headers, json=body, timeout=45)
-        r.raise_for_status()
+        if not r.ok:
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
         return r.json()["choices"][0]["message"]["content"]
 
     def call_gemini(self, prompt: str) -> str:
@@ -80,7 +81,8 @@ class MultiAiRiemannEngine:
         path = "/v1beta/models/gemini-2.5-flash:generateContent?key="
         full_url = "https://" + host + path + self.gemini_key
         r = requests.post(full_url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=45)
-        r.raise_for_status()
+        if not r.ok:
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
         return r.json()["candidates"][0]["content"]["parts"][0]["text"]
 
     def generate_with_multi_ai(self, prompt: str) -> str:
@@ -92,11 +94,14 @@ class MultiAiRiemannEngine:
         if self.groq_key:
             providers.append(("Groq", lambda: self.call_openai_compat(groq_url, self.groq_key, "llama-3.3-70b-versatile", prompt)))
         if self.or_key:
-            providers.append(("OpenRouter", lambda: self.call_openai_compat(or_url, self.or_key, "meta-llama/llama-3.3-70b-instruct:free", prompt)))
+            providers.append(("OpenRouter", lambda: self.call_openai_compat(or_url, self.or_key, "openrouter/free", prompt)))
         if self.hf_key:
             providers.append(("HuggingFace", lambda: self.call_openai_compat(hf_url, self.hf_key, "Qwen/Qwen2.5-72B-Instruct", prompt)))
         if self.gemini_key:
             providers.append(("Gemini", lambda: self.call_gemini(prompt)))
+
+        if not providers:
+            raise RuntimeError("AI APIキーが1つも設定されていません。")
 
         errors = []
         for name, fn in providers:
